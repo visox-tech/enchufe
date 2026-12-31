@@ -85,7 +85,7 @@ pub fn contenedor(id: &str, que: &str) -> Result<(), String> {
 /// Proyecto entero: Compose respeta el orden y espera a las bases de datos.
 pub fn proyecto(nombre: &str, que: &str) -> Result<(), String> {
     if crate::DEMO.load(Relaxed) {
-        return Err("Es una demostración".into());
+        return contenedor(nombre, que); // el canal de ejemplo atiende el proyecto como si fuera uno solo
     }
     const SIN_VENTANA: u32 = 0x0800_0000;
     let s = Command::new("docker")
