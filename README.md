@@ -14,7 +14,7 @@
 
 ## Inicio rápido
 
-Necesitas Windows 11 de 64 bits. Docker es opcional: sin él, Enchufe muestra los puertos de Windows. Descarga `enchufe-v0.1.0-windows-x64.zip` de [Versiones](https://github.com/visox-tech/enchufe/releases/latest), descomprímelo y ejecuta en esa carpeta:
+Necesitas Windows 11 de 64 bits. Docker es opcional: sin él, Enchufe muestra los puertos de Windows. Descarga `enchufe-v0.2.0-windows-x64.zip` de [Versiones](https://github.com/visox-tech/enchufe/releases/latest), descomprímelo y ejecuta en esa carpeta:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File instalar.ps1
@@ -46,6 +46,10 @@ Dice qué pasó en una frase y muestra los errores, con los repetidos juntos y e
 
 Escribe `tienda api/docs/` una vez y la recuerda por servicio, aunque cambie el puerto. Después basta con `tie docs`. También puedes buscar un número: si nadie usa el puerto, te dice que está libre.
 
+### También desde Atajo
+
+Si usas [Atajo](https://github.com/visox-tech/atajo) 0.2.0 o posterior, tus proyectos aparecen al escribir en su barra de **Win + Espacio**. Desde ahí se abren, se encienden o se pasa a este panel para el resto.
+
 Las capturas son de la aplicación real con proyectos inventados.
 
 <a id="datos"></a>
@@ -57,6 +61,7 @@ Las capturas son de la aplicación real con proyectos inventados.
 - **Procesos:** para saber de qué proyecto es un servidor de Node, Python, PHP y similares, lee su carpeta de trabajo y su orden de inicio. No lo hace con otros programas ni guarda esos datos.
 - **Red:** no se conecta a tus puertos ni a internet.
 - **Datos:** en `%LOCALAPPDATA%\VisoxKit\Enchufe` solo quedan las rutas que abriste. Si llevan `?` o `#` no se guardan, porque pueden incluir claves. Los registros no se guardan.
+- **Atajo:** le cuenta el nombre, el puerto y el estado de tus proyectos, con mensajes de Windows dentro de tu sesión. Atajo puede pedir encender o mostrar, nunca detener ni reiniciar.
 - **Capturas:** el panel no sale en capturas, grabaciones ni pantalla compartida.
 
 ### Límites conocidos
@@ -93,6 +98,7 @@ powershell -ExecutionPolicy Bypass -File instalar.ps1
 | [`src/docker.rs`](src/docker.rs) | Conversación con Docker |
 | [`src/registro.rs`](src/registro.rs) | Causa de la caída y errores |
 | [`src/rutas.rs`](src/rutas.rs) | Rutas recordadas |
+| [`src/kit.rs`](src/kit.rs) | Mensajes entre Atajo y Enchufe, igual en los dos |
 | [`src/main.rs`](src/main.rs) | Ventana, teclado y dibujo |
 
 Los scripts de [`pruebas/`](pruebas) necesitan Python con `psutil` y `pillow`. `probar.py` y `errores.py` simulan teclas en tu escritorio y crean proyectos de Docker desechables a partir de una imagen de nginx que ya tengas. `capturas.py` rehace las imágenes de esta página.

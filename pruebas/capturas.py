@@ -24,7 +24,15 @@ LISTA = [cont("blog", "web", [(8080, 80)]), cont("recetas", "web", [(5173, 5173)
 REG = [(260, "Servidor de reservas iniciando en el puerto 4100"), (259, "Conectando con la base de datos en db:5432")]
 for i in range(3): REG += [(258 - i * 4, f"Error: connect ECONNREFUSED 172.20.0.{i + 2}:5432"), (258 - i * 4, "    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1611:16)")]
 REG += [(244, 'TypeError: Cannot read properties of undefined (reading "horarios")'), (244, "    at cargarHorarios (/app/src/horarios.js:42:18)"), (244, "    at iniciar (/app/src/servidor.js:17:9)")]
-def responder(ruta):
+PEDIDOS = []  # lo que se le pidió cambiar a este Docker de ejemplo
+def responder(metodo, ruta):
+    if metodo == "POST":
+        PEDIDOS.append(ruta); time.sleep(1.5); p = ruta.split("/")[2]; n = 4100
+        for x in LISTA:
+            m = x["Labels"]
+            if m["com.docker.compose.project"] == p:
+                s = m["com.docker.compose.service"]; x.update(cont(p, s, [(n, 5432 if s == "db" else n)])); n += 1
+        return None
     if ruta.startswith("/containers/json"): return json.dumps(LISTA).encode()
     if "/logs" in ruta: return b"".join(bytes([2, 0, 0, 0]) + struct.pack(">I", len(b)) + b for b in (f"{hace(seconds=s)} {t}\n".encode() for s, t in REG))
     return json.dumps({"Config": {"Tty": False}, "RestartCount": 0, "State": {"Status": "exited", "ExitCode": 1, "FinishedAt": hace(seconds=244)}}).encode()
@@ -32,7 +40,7 @@ def servir():
     while True:
         h = k.CreateNamedPipeW("\\\\.\\pipe\\enchufe_demo", 3, 0, 255, 1 << 20, 1 << 16, 0, None)
         k.ConnectNamedPipe(h, None); b = c.create_string_buffer(4096); n = w.DWORD(); k.ReadFile(h, b, 4096, c.byref(n), None)
-        r = b"HTTP/1.0 200 OK\r\n\r\n" + responder(b.raw[:n.value].decode().split(" ")[1]); k.WriteFile(h, r, len(r), c.byref(n), None)
+        r = responder(*b.raw[:n.value].decode().split(" ")[:2]); r = b"HTTP/1.0 204 No Content\r\n\r\n" if r is None else b"HTTP/1.0 200 OK\r\n\r\n" + r; k.WriteFile(h, r, len(r), c.byref(n), None)
         k.FlushFileBuffers(h); k.CloseHandle(h)  # así corta Docker
 
 def fondo(an, al):

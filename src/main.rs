@@ -4,6 +4,7 @@
 mod buscar;
 mod cristal;
 mod docker;
+mod kit;
 mod lienzo;
 mod registro;
 mod rutas;
@@ -88,6 +89,10 @@ static DATOS: Mutex<Option<Datos>> = Mutex::new(None);
 static DOCKER: Mutex<Vec<Servicio>> = Mutex::new(Vec::new());
 static LEYENDO_REGISTRO: AtomicBool = AtomicBool::new(false);
 static REGISTRO: Mutex<Option<(String, Result<Registro, String>)>> = Mutex::new(None);
+/// Ventana de Atajo que pidió la lista, si está esperando respuesta y el menú que pidió abrir.
+static ATAJO: AtomicIsize = AtomicIsize::new(0);
+static ESPERA: AtomicBool = AtomicBool::new(false);
+static MENU: Mutex<Option<(String, String, isize)>> = Mutex::new(None);
 static HECHOS: Mutex<Vec<Hecho>> = Mutex::new(Vec::new());
 static CUADROS: AtomicUsize = AtomicUsize::new(0);
 static CUADROS_US: AtomicI64 = AtomicI64::new(0);
@@ -186,8 +191,8 @@ fn leer(h: HWND) {
         if let Ok(mut d) = DOCKER.lock() {
             *d = lista.as_ref().map(servicios::de_docker).unwrap_or_default();
         }
-        entregar(lista.is_some(), true);
         LEYENDO.store(false, Relaxed);
+        entregar(lista.is_some(), true);
     });
 }
 
@@ -422,7 +427,80 @@ struct Estado {
     /// Servicios con una acción en curso y qué se les está haciendo.
     ocupados: HashMap<String, &'static str>,
     aviso: Option<(String, bool, Instant)>,
+    /// Por qué no se pudo encender o apagar cada servicio.
+    problemas: HashMap<String, (String, Instant)>,
     vista: Option<Vista>,
+}
+
+/// Lista para Atajo, con el formato descrito en `kit::LISTA`. Lo de Windows y otras aplicaciones no se manda.
+fn para_atajo(e: &Estado) -> String {
+    let limpio = |t: &str| t.replace(['\t', '\r', '\n'], " ");
+    let mut t = format!("{}\t{}\n", kit::VERSION, e.docker as u8);
+    for s in &e.lista {
+        if matches!(s.origen, Origen::Ajeno(_)) || (s.encendido() && s.puerto.is_none()) {
+            continue;
+        }
+        let id = s.id();
+        let otros = match &s.origen {
+            Origen::Grupo(_, c) => c.iter().map(|c| c.nombre.as_str()).collect::<Vec<_>>().join(" "),
+            _ => String::new(),
+        };
+        let marcas: String = [(s.encendido(), 'e'), (s.web, 'w'), (s.mal, 'm')].iter().filter(|x| x.0).map(|x| x.1).collect();
+        let avance = e.ocupados.get(&id).copied().unwrap_or_default();
+        let nota = e.problemas.get(&id).filter(|p| p.1.elapsed() < Duration::from_secs(60)).map(|p| p.0.as_str()).unwrap_or_default();
+        let rutas = e.rutas.de(s).filter(|_| s.encendido() && s.web);
+        for ruta in std::iter::once("").chain(rutas) {
+            let campos = [&id, ruta, &s.proyecto, &s.servicio, &s.puerto.unwrap_or(0).to_string(), &marcas, avance, &s.fallos.to_string(), nota, &otros];
+            t += &(campos.map(|c| limpio(c)).join("\t") + "\n");
+        }
+    }
+    t
+}
+
+/// Cuenta a Atajo cómo están los proyectos.
+unsafe fn avisar(h: HWND) {
+    let atajo = ATAJO.load(Relaxed) as HWND;
+    if IsWindow(atajo) != 0 {
+        let t = ESTADO.with_borrow(para_atajo);
+        kit::enviar(atajo, h, kit::LISTA, &t);
+    }
+}
+
+/// Atiende a Atajo. Solo puede pedir la lista, encender o ver las acciones: detener se confirma en el panel.
+unsafe fn atender(h: HWND, de: HWND, que: usize, t: &str) -> bool {
+    match que {
+        kit::PEDIR_LISTA => {
+            ATAJO.store(de as isize, Relaxed);
+            ESPERA.store(true, Relaxed);
+            leer(h);
+            true
+        }
+        kit::ENCENDER => {
+            let s = ESTADO.with_borrow(|e| {
+                let apagado = |s: &&Servicio| matches!(s.origen, Origen::Grupo(..) | Origen::Apagado(_));
+                e.lista.iter().filter(apagado).find(|s| s.id() == t && !e.ocupados.contains_key(t)).cloned()
+            });
+            let hay = s.is_some();
+            if let Some(s) = s {
+                en_segundo_plano(h, Accion::Encender, s);
+                avisar(h);
+            }
+            hay
+        }
+        kit::MOSTRAR => {
+            let mut c = t.split('\t');
+            let (Some(id), Some(ruta), Some(antes)) = (c.next(), c.next(), c.next().and_then(|a| a.parse().ok())) else { return false };
+            if !ESTADO.with_borrow(|e| e.lista.iter().any(|s| s.id() == id)) {
+                return false;
+            }
+            if let Ok(mut m) = MENU.lock() {
+                *m = Some((id.into(), ruta.into(), antes));
+            }
+            PostMessageW(h, WM_MOSTRAR, 0, 0);
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Filas para lo escrito. Función aparte para poder probarla sin ventana.
@@ -893,7 +971,7 @@ unsafe fn ocultar(h: HWND, devolver_foco: bool) {
     }
     APERTURA.fetch_add(1, Relaxed);
     let antes = ANTERIOR.swap(0, Relaxed) as HWND;
-    if devolver_foco && IsWindow(antes) != 0 {
+    if devolver_foco && IsWindowVisible(antes) != 0 {
         SetForegroundWindow(antes);
     }
     ShowWindow(h, SW_HIDE);
@@ -1049,6 +1127,7 @@ unsafe fn en_segundo_plano(h: HWND, a: Accion, s: Servicio) {
         };
         let ids: Vec<String> = e.lista.iter().filter(toca).map(Servicio::id).collect();
         e.ocupados.extend(ids.iter().map(|i| (i.clone(), gerundio)));
+        e.problemas.retain(|i, _| !ids.contains(i));
         e.aviso = None;
         e.texto.clear();
         e.volver();
@@ -1106,11 +1185,26 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
     match msg {
         WM_HOTKEY if IsWindowVisible(h) != 0 => ocultar(h, true),
         WM_HOTKEY => mostrar(h),
-        WM_MOSTRAR if IsWindowVisible(h) == 0 => {
-            mostrar(h);
-            // Si lo pidió un programa en segundo plano, Windows no cede el foco: visible no respondería a Esc.
-            if GetForegroundWindow() != h && !DEMO.load(Relaxed) {
-                ocultar(h, false);
+        WM_MOSTRAR => {
+            let menu = MENU.lock().ok().and_then(|mut m| m.take());
+            if IsWindowVisible(h) == 0 {
+                mostrar(h);
+                // Si lo pidió un programa en segundo plano, Windows no cede el foco: visible no respondería a Esc.
+                if GetForegroundWindow() != h && !DEMO.load(Relaxed) {
+                    ocultar(h, false);
+                    return 0;
+                }
+            }
+            if let Some((id, ruta, antes)) = menu {
+                ANTERIOR.store(antes, Relaxed); // al cerrar se vuelve a donde estaba antes de Atajo
+                ESTADO.with_borrow_mut(|e| {
+                    e.lectura = None;
+                    if let Some(s) = e.lista.iter().find(|s| s.id() == id).cloned() {
+                        e.menu = Some((s, (!ruta.is_empty()).then_some(ruta)));
+                        e.filtrar();
+                    }
+                });
+                redibujar(h);
             }
         }
         WM_ACTIVATE if (w & 0xFFFF) as u32 == WA_INACTIVE && !DEMO.load(Relaxed) => ocultar(h, false),
@@ -1125,7 +1219,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 leer_registro(h, id);
             }
             redibujar(h);
+            if d.completa && ESPERA.swap(false, Relaxed) {
+                avisar(h);
+            }
         }
+        WM_COPYDATA => return kit::recibir(l).is_some_and(|(que, t)| atender(h, w as HWND, que, &t)) as LRESULT,
         WM_REGISTRO => {
             let nuevo = REGISTRO.lock().ok().and_then(|mut r| r.take());
             let otro = ESTADO.with_borrow_mut(|s| {
@@ -1148,14 +1246,18 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             ESTADO.with_borrow_mut(|s| {
                 for x in hechos {
                     s.ocupados.retain(|i, _| !x.ids.contains(i));
+                    if !x.bien {
+                        s.problemas.extend(x.ids.iter().map(|i| (i.clone(), (x.texto.clone(), Instant::now()))));
+                    }
                     s.aviso = Some((x.texto, x.bien, Instant::now()));
                 }
                 let d = DOCKER.lock().map(|d| d.clone()).unwrap_or_default();
-                let tcp = servicios::escuchando();
+                let tcp = if DEMO.load(Relaxed) { Vec::new() } else { servicios::escuchando() };
                 s.puertos = tcp.iter().map(|x| x.0).collect();
                 s.recibir(servicios::reunir(&d, &tcp));
             });
             redibujar(h);
+            avisar(h);
         }
         WM_FONDO => {
             let nuevo = FONDO.lock().ok().and_then(|mut f| f.take());
@@ -1452,6 +1554,33 @@ mod pruebas {
             assert!(s.puerto.is_none() || !a[0].delicada());
         }
         assert!(!acciones(&lista()[5], false, 0).iter().any(|a| a.delicada()));
+    }
+
+    /// La misma muestra está en las pruebas de Atajo: si cambia el formato, fallan las dos.
+    #[test]
+    fn cuenta_los_proyectos_a_atajo() {
+        let muestra = "1\t1\n\
+            cweb:3000\t\tTienda\tWeb\t3000\tew\t\t0\t\t\n\
+            capi:4000\t\tTienda\tAPI\t4000\tewm\t\t0\t\t\n\
+            capi:4000\tadmin/\tTienda\tAPI\t4000\tewm\t\t0\t\t\n\
+            cdb:5432\t\tTienda\tBase de datos\t5432\te\t\t0\t\t\n\
+            greservas\t\tReservas\t2 servicios\t0\t\tencendiendo…\t1\tSu puerto está ocupado\tAPI Web\n";
+        let c = |x: &str| Origen::Contenedor(x.into());
+        let caido = |n: &str| Caido { id: n.into(), nombre: n.into(), fallo: false };
+        let mut e = Estado { docker: true, ..Default::default() };
+        e.lista = vec![
+            s("Tienda", "Web", Some(3000), c("web")),
+            Servicio { mal: true, ..s("Tienda", "API", Some(4000), c("api")) },
+            Servicio { web: false, ..s("Tienda", "Base de datos", Some(5432), c("db")) },
+            s("Tienda", "Cola", None, c("cola")),
+            Servicio { fallos: 1, ..s("Reservas", "2 servicios", None, Origen::Grupo("reservas".into(), vec![caido("API"), caido("Web")])) },
+            s("svchost", "proceso 9", Some(135), Origen::Ajeno(9)),
+        ];
+        let api = e.lista[1].clone();
+        e.rutas.recordar(&api, "admin/");
+        e.ocupados.insert("greservas".into(), "encendiendo…");
+        e.problemas.insert("greservas".into(), ("Su puerto\testá ocupado".into(), Instant::now()));
+        assert_eq!(para_atajo(&e), muestra);
     }
 
     #[test]
