@@ -1,6 +1,6 @@
 [package]
 name = "enchufe"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "Proyectos y puertos locales, de Visox Kit"
 license = "MIT"

@@ -14,7 +14,7 @@
 
 ## Inicio rápido
 
-Necesitas Windows 11 de 64 bits. Docker es opcional: sin él, Enchufe muestra los puertos de Windows. Descarga `enchufe-v0.2.1-windows-x64.zip` de [Versiones](https://github.com/visox-tech/enchufe/releases/latest), descomprímelo y ejecuta en esa carpeta:
+Necesitas Windows 11 de 64 bits. Docker es opcional: sin él, Enchufe muestra los puertos de Windows. Descarga `enchufe-v0.3.0-windows-x64.zip` de [Versiones](https://github.com/visox-tech/enchufe/releases/latest), descomprímelo y ejecuta en esa carpeta:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File instalar.ps1
@@ -46,6 +46,12 @@ Dice qué pasó en una frase y muestra los errores, con los repetidos juntos y e
 
 Escribe `tienda api/docs/` una vez y la recuerda por servicio, aunque cambie el puerto. Después basta con `tie docs`. También puedes buscar un número: si nadie usa el puerto, te dice que está libre.
 
+### Encender Docker
+
+![Con Docker apagado, el panel ofrece encenderlo](docs/images/docker.png)
+
+Si Docker Desktop está apagado, aparece al final de la lista. `Enter` lo enciende y tus proyectos salen cuando responde. Puedes cerrar el panel mientras tanto.
+
 ### También desde Atajo
 
 Si usas [Atajo](https://github.com/visox-tech/atajo) 0.2.0 o posterior, tus proyectos aparecen al escribir en su barra de **Win + Espacio**. Desde ahí se abren, se encienden o se pasa a este panel para el resto.
@@ -57,15 +63,16 @@ Las capturas son de la aplicación real con proyectos inventados.
 ## Permisos y datos
 
 - **Qué puede detener:** contenedores y procesos que pertenecen a un proyecto. Windows y las demás aplicaciones solo se muestran. Antes de cerrar un proceso comprueba que sigue siendo el mismo y que aún tiene ese puerto.
-- **Docker:** habla con su canal local, con los permisos de tu usuario.
+- **Docker:** habla con su canal local, con los permisos de tu usuario. Solo enciende Docker Desktop si se lo pides, y nunca lo apaga.
 - **Procesos:** para saber de qué proyecto es un servidor de Node, Python, PHP y similares, lee su carpeta de trabajo y su orden de inicio. No lo hace con otros programas ni guarda esos datos.
 - **Red:** no se conecta a tus puertos ni a internet.
 - **Datos:** en `%LOCALAPPDATA%\VisoxKit\Enchufe` solo quedan las rutas que abriste. Si llevan `?` o `#` no se guardan, porque pueden incluir claves. Los registros no se guardan.
-- **Atajo:** le cuenta el nombre, el puerto y el estado de tus proyectos, con mensajes de Windows dentro de tu sesión. Atajo puede pedir encender o mostrar, nunca detener ni reiniciar.
+- **Atajo:** le cuenta el nombre, el puerto y el estado de tus proyectos, con mensajes de Windows dentro de tu sesión. Atajo puede pedir encender un proyecto o Docker, o mostrar; nunca detener ni reiniciar.
 - **Capturas:** el panel no sale en capturas, grabaciones ni pantalla compartida.
 
 ### Límites conocidos
 
+- Solo enciende Docker Desktop. Al terminar de arrancar, Docker abre su ventana encima; se desactiva en sus ajustes, en Settings → General.
 - Los errores solo se ven en contenedores de Docker. Lo que lanzas en una terminal deja su salida solo ahí.
 - Lee las últimas 500 líneas y reconoce los errores por sus palabras y por los códigos 5xx, así que alguno se le puede pasar.
 - No se ha probado con proyectos dentro de WSL sin Docker ni con monitores de escalas distintas.
