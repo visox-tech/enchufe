@@ -11,10 +11,13 @@ pub const PEDIR_LISTA: usize = 0x564B_0001;
 pub const ENCENDER: usize = 0x564B_0002;
 /// Atajo pide ver las acciones de un servicio: identificador, ruta y ventana a la que volver.
 pub const MOSTRAR: usize = 0x564B_0003;
-/// Proyectos. Primera línea: versión y si Docker responde. Luego una línea por fila, con campos separados
+/// Proyectos. Primera línea: versión, Docker y, si no se pudo encender, por qué. Docker es `1` encendido,
+/// `0` apagado, `2` apagado pero Enchufe puede encenderlo o `3` encendiendo. Luego una línea por fila, con campos separados
 /// por tabulador: identificador, ruta, proyecto, servicio, puerto, marcas, avance, fallos, nota y otros nombres.
 /// Marcas: `e` encendido, `w` web, `m` con problemas.
 pub const LISTA: usize = 0x564B_0004;
+/// Atajo pide encender Docker Desktop.
+pub const ENCENDER_DOCKER: usize = 0x564B_0005;
 pub const VERSION: &str = "1";
 
 /// Devuelve si la otra aplicación aceptó el mensaje. No debe llamarse con el estado prestado: puede contestar dentro.

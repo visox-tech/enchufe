@@ -74,6 +74,10 @@ const WM_REGISTRO: u32 = WM_APP + 7;
 const CUADRO: [Duration; 2] = [Duration::from_millis(33), Duration::from_millis(66)];
 /// Con el panel abierto la lista se renueva cada tanto. Cerrado no se consulta nada.
 const RENOVAR: Duration = Duration::from_secs(3);
+/// Lo que se espera a Docker Desktop. En frío y con el equipo ocupado tarda más de un minuto.
+const ARRANQUE: Duration = Duration::from_secs(240);
+/// Docker entre lo que se está encendiendo. Compose no admite paréntesis en un nombre: no choca con ningún proyecto.
+const DOCKER_PROPIO: &str = "(docker)";
 
 static ANTERIOR: AtomicIsize = AtomicIsize::new(0);
 static MEDIR: AtomicBool = AtomicBool::new(false);
@@ -92,6 +96,8 @@ static REGISTRO: Mutex<Option<(String, Result<Registro, String>)>> = Mutex::new(
 /// Ventana de Atajo que pidió la lista, si está esperando respuesta y el menú que pidió abrir.
 static ATAJO: AtomicIsize = AtomicIsize::new(0);
 static ESPERA: AtomicBool = AtomicBool::new(false);
+/// Docker está arrancando: mientras tanto solo le pregunta el hilo que lo encendió.
+static ARRANCANDO: AtomicBool = AtomicBool::new(false);
 static MENU: Mutex<Option<(String, String, isize)>> = Mutex::new(None);
 static HECHOS: Mutex<Vec<Hecho>> = Mutex::new(Vec::new());
 static CUADROS: AtomicUsize = AtomicUsize::new(0);
@@ -102,7 +108,8 @@ thread_local!(static ESTADO: RefCell<Estado> = RefCell::new(Estado::default()));
 struct Datos {
     lista: Vec<Servicio>,
     puertos: Vec<u16>,
-    docker: bool,
+    /// `None` si todavía no se sabe.
+    docker: Option<bool>,
     /// Docker ya contestó en esta lectura.
     completa: bool,
 }
@@ -178,7 +185,7 @@ fn leer(h: HWND) {
     }
     let h = h as isize;
     std::thread::spawn(move || {
-        let entregar = |docker: bool, completa: bool| {
+        let entregar = |docker: Option<bool>, completa: bool| {
             let tcp = if DEMO.load(Relaxed) { Vec::new() } else { servicios::escuchando() };
             let lista = servicios::reunir(&DOCKER.lock().map(|d| d.clone()).unwrap_or_default(), &tcp);
             if let Ok(mut d) = DATOS.lock() {
@@ -186,13 +193,17 @@ fn leer(h: HWND) {
             }
             unsafe { PostMessageW(h as HWND, WM_DATOS, 0, 0) };
         };
-        entregar(true, false);
+        if ARRANCANDO.load(Relaxed) {
+            LEYENDO.store(false, Relaxed);
+            return entregar(None, true);
+        }
+        entregar(None, false);
         let lista = docker::lista();
         if let Ok(mut d) = DOCKER.lock() {
             *d = lista.as_ref().map(servicios::de_docker).unwrap_or_default();
         }
         LEYENDO.store(false, Relaxed);
-        entregar(lista.is_some(), true);
+        entregar(Some(lista.is_some()), true);
     });
 }
 
@@ -361,6 +372,8 @@ enum Fila {
     Servicio(Box<Servicio>, Option<String>),
     Libre(u16),
     Accion(Accion),
+    /// Docker está apagado y se puede encender.
+    Docker,
     Salir,
 }
 
@@ -370,6 +383,7 @@ impl Fila {
             Fila::Servicio(s, r) => format!("{}/{}", s.id(), r.as_deref().unwrap_or_default()),
             Fila::Libre(p) => format!("libre{p}"),
             Fila::Accion(a) => format!("{a:?}"),
+            Fila::Docker => "docker".into(),
             Fila::Salir => "salir".into(),
         }
     }
@@ -413,6 +427,8 @@ struct Estado {
     lista: Vec<Servicio>,
     puertos: Vec<u16>,
     docker: bool,
+    /// Docker Desktop está instalado.
+    encendible: bool,
     leido: bool,
     rutas: Rutas,
     texto: String,
@@ -435,7 +451,14 @@ struct Estado {
 /// Lista para Atajo, con el formato descrito en `kit::LISTA`. Lo de Windows y otras aplicaciones no se manda.
 fn para_atajo(e: &Estado) -> String {
     let limpio = |t: &str| t.replace(['\t', '\r', '\n'], " ");
-    let mut t = format!("{}\t{}\n", kit::VERSION, e.docker as u8);
+    let nota = |id: &str| e.problemas.get(id).filter(|p| p.1.elapsed() < Duration::from_secs(60)).map(|p| p.0.as_str()).unwrap_or_default();
+    let motor = format!("g{DOCKER_PROPIO}");
+    let mut t = match (e.docker, e.ocupados.contains_key(&motor), e.encendible) {
+        (true, ..) => format!("{}\t1\n", kit::VERSION),
+        (_, true, _) => format!("{}\t3\n", kit::VERSION),
+        (.., false) => format!("{}\t0\n", kit::VERSION),
+        _ => format!("{}\t2\t{}\n", kit::VERSION, limpio(nota(&motor))),
+    };
     for s in &e.lista {
         if matches!(s.origen, Origen::Ajeno(_)) || (s.encendido() && s.puerto.is_none()) {
             continue;
@@ -447,10 +470,9 @@ fn para_atajo(e: &Estado) -> String {
         };
         let marcas: String = [(s.encendido(), 'e'), (s.web, 'w'), (s.mal, 'm')].iter().filter(|x| x.0).map(|x| x.1).collect();
         let avance = e.ocupados.get(&id).copied().unwrap_or_default();
-        let nota = e.problemas.get(&id).filter(|p| p.1.elapsed() < Duration::from_secs(60)).map(|p| p.0.as_str()).unwrap_or_default();
         let rutas = e.rutas.de(s).filter(|_| s.encendido() && s.web);
         for ruta in std::iter::once("").chain(rutas) {
-            let campos = [&id, ruta, &s.proyecto, &s.servicio, &s.puerto.unwrap_or(0).to_string(), &marcas, avance, &s.fallos.to_string(), nota, &otros];
+            let campos = [&id, ruta, &s.proyecto, &s.servicio, &s.puerto.unwrap_or(0).to_string(), &marcas, avance, &s.fallos.to_string(), nota(&id), &otros];
             t += &(campos.map(|c| limpio(c)).join("\t") + "\n");
         }
     }
@@ -466,7 +488,7 @@ unsafe fn avisar(h: HWND) {
     }
 }
 
-/// Atiende a Atajo. Solo puede pedir la lista, encender o ver las acciones: detener se confirma en el panel.
+/// Atiende a Atajo. Solo puede pedir la lista, encender un proyecto o Docker, o ver las acciones: detener se confirma en el panel.
 unsafe fn atender(h: HWND, de: HWND, que: usize, t: &str) -> bool {
     match que {
         kit::PEDIR_LISTA => {
@@ -486,6 +508,14 @@ unsafe fn atender(h: HWND, de: HWND, que: usize, t: &str) -> bool {
                 avisar(h);
             }
             hay
+        }
+        kit::ENCENDER_DOCKER => {
+            let puede = ESTADO.with_borrow(|e| e.encendible);
+            if puede {
+                encender_docker(h);
+                avisar(h);
+            }
+            puede
         }
         kit::MOSTRAR => {
             let mut c = t.split('\t');
@@ -564,6 +594,30 @@ fn puntos(s: &Servicio, ruta: &str, b: &str) -> Option<i32> {
 }
 
 impl Estado {
+    /// Docker como si fuera un proyecto apagado, para dibujarlo igual.
+    fn motor(&self) -> Servicio {
+        let id = format!("g{DOCKER_PROPIO}");
+        let detalle = match self.problemas.get(&id) {
+            _ if self.ocupados.contains_key(&id) => "puede tardar un minuto",
+            Some((t, _)) => t.as_str(),
+            None => "Encender para ver tus proyectos",
+        };
+        Servicio {
+            proyecto: "Docker".into(), servicio: detalle.into(), puerto: None, interno: 0, origen: Origen::Grupo(DOCKER_PROPIO.into(), vec![]),
+            carpeta: None, web: false, mal: false, fallos: 0, clave: String::new(),
+        }
+    }
+
+    /// Añade Docker al final si está apagado y viene al caso: sin escribir, sin resultados o si lo buscas.
+    fn con_docker(&self, mut v: Vec<Fila>) -> Vec<Fila> {
+        let b = buscar::normalizar(self.texto.trim());
+        let viene = v.is_empty() || b.is_empty() || buscar::puntos("encender docker", &b).is_some_and(|p| p >= 300);
+        if self.leido && !self.docker && self.encendible && viene {
+            v.push(Fila::Docker);
+        }
+        v
+    }
+
     fn filtrar(&mut self) {
         self.confirmar = false;
         self.filas = match &self.menu {
@@ -574,7 +628,7 @@ impl Estado {
                 let n = if matches!(s.origen, Origen::Contenedor(_)) { ids.len() } else { 0 };
                 acciones(s, r.is_some(), n).into_iter().map(Fila::Accion).collect()
             }
-            None => filtrar(&self.lista, &self.puertos, &self.rutas, &self.texto),
+            None => self.con_docker(filtrar(&self.lista, &self.puertos, &self.rutas, &self.texto)),
         };
         self.sel = 0;
         self.desde = 0;
@@ -658,6 +712,7 @@ impl Estado {
 
     /// Dibuja todo y devuelve el alto de la ventana en píxeles.
     unsafe fn componer(&mut self) -> usize {
+        let motor = self.motor();
         let Some(v) = self.vista.as_mut() else { return 0 };
         let e = v.esc;
         let filas = if self.lectura.is_some() { FILAS_REGISTRO } else { self.filas.len().min(FILAS).max(1) };
@@ -763,8 +818,13 @@ impl Estado {
             let caja = |x: f32, hasta: f32| (x, y, hasta - x, FILA * e);
             let lado = (ICONO * e).round();
             let icono = Caja { x: x0.round(), y: (y + (FILA * e - lado) / 2.0).round(), w: lado, h: lado, r: 7.0 * e };
-            match fila {
-                Fila::Servicio(s, ruta) => {
+            let servicio = match fila {
+                Fila::Servicio(s, ruta) => Some((&**s, ruta)),
+                Fila::Docker => Some((&motor, &None)),
+                _ => None,
+            };
+            match servicio {
+                Some((s, ruta)) => {
                     let ocupado = self.ocupados.get(&s.id()).copied();
                     let vivo = !matches!(s.origen, Origen::Grupo(..) | Origen::Apagado(_));
                     let color = match s.origen {
@@ -795,7 +855,7 @@ impl Estado {
                     let fin = derecha - 8.0 * e;
                     let c = if ocupado.is_some() { AMBAR } else if s.fallos > 0 { ROSA } else { SUAVE };
                     let ancho = escribir(&mut v.lienzo, &mut v.trazo, v.fuentes[2], &estado, caja(fin - 120.0 * e, fin), c, DT_RIGHT);
-                    if elegida {
+                    if elegida && !matches!(fila, Fila::Docker) {
                         flecha(v.lienzo.px(), w, (derecha + 3.0 * e, y + FILA * e / 2.0), e, 1.0, SUAVE);
                     }
                     let tope = fin - ancho - 12.0 * e;
@@ -806,8 +866,8 @@ impl Estado {
                     };
                     escribir(&mut v.lienzo, &mut v.trazo, v.fuentes[1], &detalle, caja(xt + a + 8.0 * e, tope), SUAVE, DT_LEFT);
                 }
-                otra => {
-                    let t = match otra {
+                None => {
+                    let t = match fila {
                         Fila::Libre(p) => format!("El puerto {p} está libre"),
                         Fila::Accion(a) => {
                             let t = rotulo(*a, self.menu.as_ref().map(|m| &m.0));
@@ -1045,6 +1105,7 @@ unsafe fn elegir(h: HWND) {
             ESTADO.with_borrow_mut(Estado::entrar);
             redibujar(h);
         }
+        Fila::Docker => encender_docker(h),
         Fila::Accion(a) => {
             let listo = ESTADO.with_borrow_mut(|s| {
                 if a.delicada() && !s.confirmar {
@@ -1160,6 +1221,49 @@ unsafe fn en_segundo_plano(h: HWND, a: Accion, s: Servicio) {
     });
 }
 
+/// Enciende Docker Desktop y espera a que conteste. El panel puede cerrarse mientras tanto.
+unsafe fn encender_docker(h: HWND) {
+    if ARRANCANDO.swap(true, Relaxed) {
+        return;
+    }
+    let id = format!("g{DOCKER_PROPIO}");
+    ESTADO.with_borrow_mut(|e| {
+        e.ocupados.insert(id.clone(), "encendiendo…");
+        e.problemas.remove(&id);
+        e.aviso = None;
+    });
+    redibujar(h);
+    let asa = h as isize;
+    std::thread::spawn(move || {
+        // Pudo encenderse por otro lado desde la última lectura.
+        let r = docker::esperar(Duration::ZERO).map(Ok).unwrap_or_else(|| {
+            docker::encender()?;
+            docker::esperar(ARRANQUE).ok_or_else(|| "Docker no respondió. Ábrelo para ver qué pasa".to_owned())
+        });
+        let bien = r.is_ok();
+        let texto = match r {
+            Ok(l) => {
+                if let Ok(mut d) = DOCKER.lock() {
+                    *d = servicios::de_docker(&l);
+                }
+                "Docker: encendido".into()
+            }
+            Err(e) => e,
+        };
+        if let Ok(mut v) = HECHOS.lock() {
+            v.push(Hecho { ids: vec![id], texto, bien });
+        }
+        ARRANCANDO.store(false, Relaxed);
+        unsafe { PostMessageW(asa as HWND, WM_HECHO, 0, 0) };
+        // Los contenedores que se encienden solos aparecen unos segundos después.
+        for s in if bien { &[3, 6, 12][..] } else { &[] } {
+            std::thread::sleep(Duration::from_secs(*s));
+            ESPERA.store(true, Relaxed);
+            leer(asa as HWND);
+        }
+    });
+}
+
 /// Detiene los contenedores encendidos del proyecto, también los creados a mano.
 fn detener_todo(proyecto: &str) -> Result<(), String> {
     let lista = docker::lista().ok_or("Docker está apagado")?;
@@ -1211,7 +1315,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
         WM_DATOS => {
             let Some(d) = DATOS.lock().ok().and_then(|mut d| d.take()) else { return 0 };
             let id = ESTADO.with_borrow_mut(|s| {
-                (s.puertos, s.docker, s.leido) = (d.puertos, d.docker, true);
+                // Hasta la primera respuesta no se dice que está apagado; después vale lo último que se supo.
+                s.docker = d.docker.unwrap_or(s.docker || !s.leido);
+                (s.puertos, s.leido, s.encendible) = (d.puertos, true, docker::programa().is_some());
                 s.recibir(d.lista);
                 s.lectura.as_ref().map(|l| l.id.clone())
             });
@@ -1246,6 +1352,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             ESTADO.with_borrow_mut(|s| {
                 for x in hechos {
                     s.ocupados.retain(|i, _| !x.ids.contains(i));
+                    s.docker |= x.bien && x.ids.iter().any(|i| i[1..] == *DOCKER_PROPIO);
                     if !x.bien {
                         s.problemas.extend(x.ids.iter().map(|i| (i.clone(), (x.texto.clone(), Instant::now()))));
                     }
@@ -1581,6 +1688,41 @@ mod pruebas {
         e.ocupados.insert("greservas".into(), "encendiendo…");
         e.problemas.insert("greservas".into(), ("Su puerto\testá ocupado".into(), Instant::now()));
         assert_eq!(para_atajo(&e), muestra);
+    }
+
+    #[test]
+    fn ofrece_encender_docker_solo_si_viene_al_caso() {
+        let mut e = Estado { leido: true, encendible: true, ..Default::default() };
+        e.lista = vec![s("Blog", "App", Some(5173), Origen::Proceso { pid: 1, creado: 1 })];
+        let ve = |e: &mut Estado, t: &str| {
+            e.texto = t.into();
+            e.filtrar();
+            e.filas.iter().map(Fila::id).collect::<Vec<_>>()
+        };
+        assert_eq!(ve(&mut e, ""), ["p1:5173/", "docker"], "al final, sin ocupar el lugar de lo encendido");
+        assert_eq!(ve(&mut e, "blog"), ["p1:5173/"]);
+        assert_eq!(ve(&mut e, "tienda"), ["docker"]);
+        assert_eq!(ve(&mut e, "docker"), ["docker"]);
+        assert_eq!(e.motor().id(), format!("g{DOCKER_PROPIO}"));
+        e.docker = true;
+        assert!(ve(&mut e, "tienda").is_empty());
+        (e.docker, e.encendible) = (false, false);
+        assert_eq!(ve(&mut e, ""), ["p1:5173/"], "sin Docker Desktop no se ofrece");
+    }
+
+    /// Los mismos textos están en las pruebas de Atajo.
+    #[test]
+    fn cuenta_a_atajo_como_esta_docker() {
+        let mut e = Estado::default();
+        assert_eq!(para_atajo(&e), "1\t0\n");
+        e.encendible = true;
+        assert_eq!(para_atajo(&e), "1\t2\t\n");
+        e.problemas.insert(e.motor().id(), ("No\tpudo".into(), Instant::now()));
+        assert_eq!(para_atajo(&e), "1\t2\tNo pudo\n");
+        e.ocupados.insert(e.motor().id(), "encendiendo…");
+        assert_eq!(para_atajo(&e), "1\t3\n");
+        e.docker = true;
+        assert_eq!(para_atajo(&e), "1\t1\n");
     }
 
     #[test]

@@ -52,7 +52,7 @@ def fondo(an, al):
     return im
 
 def correr():
-    threading.Thread(target=servir, daemon=True).start()
+    (RAIZ / "capturas").mkdir(exist_ok=True)
     datos = Path(tempfile.mkdtemp()); (datos / "VisoxKit/Enchufe").mkdir(parents=True); (datos / "VisoxKit/Enchufe/rutas.tsv").write_text("Tienda/API/4000\tdocs/\n", "utf8")
     t = tk.Tk(); t.overrideredirect(True); an, al = t.winfo_screenwidth(), t.winfo_screenheight(); t.geometry(f"{an}x{al}+0+0"); t.attributes("-topmost", True)
     im = ImageTk.PhotoImage(fondo(an, al)); tk.Label(t, image=im, bd=0).pack()
@@ -71,7 +71,9 @@ def correr():
             espera(.6); u.SendMessageW(h, 0x8003, 0, 0); b = (datos / "VisoxKit/Enchufe/cuadro.bin").read_bytes(); a, alto, x, y, _, _ = struct.unpack_from("<6i", b)
             capa = Image.frombuffer("RGBa", (a, alto), b[24:], "raw", "BGRa", 0, 1).convert("RGBA"); m = 40
             f = ImageGrab.grab(bbox=(x - m, y - m, x + a + m, y + alto + m)).convert("RGBA"); f.alpha_composite(capa, (m, m)); f.convert("RGB").save(SAL / nombre, optimize=True)
-        espera(1.2); foto("portada.png")
+        espera(1.2); foto("docker.png"); tecla(0x0D); foto("../../capturas/encendiendo.png")  # Docker empieza apagado
+        threading.Thread(target=servir, daemon=True).start(); espera(3); foto("../../capturas/encendido.png"); escribe("x"); borra("x")
+        foto("portada.png")
         escribe("tienda"); tecla(0x27); foto("acciones.png"); tecla(0x25); borra("tienda")
         escribe("tie docs"); foto("buscar.png"); borra("tie docs")
         escribe("reservas"); tecla(0x0D); tecla(0x28); tecla(0x28); tecla(0x0D); espera(.6); foto("errores.png")
