@@ -1,0 +1,30 @@
+name: Publicar
+# Una etiqueta vX.Y.Z compila aquí el programa y lo adjunta a su versión.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: La etiqueta coincide con Cargo.toml
+        run: if ("v$((cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version)" -ne $env:TAG) { throw "Cargo.toml y $env:TAG no coinciden" }
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Empaquetar
+        run: |
+          $zip = "enchufe-$env:TAG-windows-x64.zip"
+          Copy-Item target/release/enchufe.exe .
+          Compress-Archive enchufe.exe, instalar.ps1, LICENSE, README.md, enchufe.ico $zip
+          "$((Get-FileHash $zip).Hash.ToLower())  $zip" | Set-Content SHA256SUMS.txt
+          gh release create $env:TAG $zip SHA256SUMS.txt --verify-tag --title "Enchufe $($env:TAG.TrimStart('v'))" --notes "Descarga para Windows x64."

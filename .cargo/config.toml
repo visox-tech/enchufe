@@ -1,0 +1,3 @@
+# El .exe no depende de tener instalado Visual C++ en el equipo.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
