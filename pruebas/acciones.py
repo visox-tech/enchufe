@@ -71,12 +71,12 @@ def correr():
             sp = subprocess.run(["clip.exe"], input=prev.encode("utf-16")); abre(h); time.sleep(.5)
         else: print("     copiar: sin probar, el portapapeles tenía algo que no es texto")
 
-        escribe(h, "prueba servidor/admin/"); volcar(h, "13-ruta.png"); tap(h, ENTER)
+        escribe(h, f"{PS}/admin/"); volcar(h, "13-ruta.png"); tap(h, ENTER)
         leido = lambda: open(AQUI / "target/prueba.log").read()
         t = espera(lambda: "GET /admin/" in leido()); di(f"abre /admin/ en el navegador ({t} s)", bool(t)); time.sleep(1.5); tt = titulo(); di("el navegador queda delante: " + tt[:40], "Prueba de Enchufe" in tt)
         if "Prueba de Enchufe" in tt: key(0x11); key(0x57); key(0x57, True); key(0x11, True); time.sleep(.5)
-        abre(h); time.sleep(1); escribe(h, "prueba admin"); volcar(h, "14-ruta-guardada.png"); di("recuerda la ruta", "admin/" in rutas.read_text("utf8"))
-        tap(h, DER); [tap(h, ABAJO) for _ in range(2)]; tap(h, ENTER); di("olvida la ruta", "Prueba servidor" not in rutas.read_text("utf8")); [tap(h, 8) for _ in "prueba admin"]
+        abre(h); time.sleep(1); escribe(h, "archivos admin"); volcar(h, "14-ruta-guardada.png"); di("recuerda la ruta", "admin/" in rutas.read_text("utf8"))
+        tap(h, DER); [tap(h, ABAJO) for _ in range(2)]; tap(h, ENTER); di("olvida la ruta", "admin/" not in rutas.read_text("utf8")); [tap(h, 8) for _ in "archivos admin"]
 
         escribe(h, str(PS)); tap(h, DER); tap(h, 0x26); volcar(h, "15-proceso.png"); tap(h, ENTER); tap(h, ENTER)
         t = espera(lambda: srv.poll() is not None and not abierto(PS)); di(f"detener un proceso de Windows ({t} s)", bool(t)); time.sleep(1); volcar(h, "16-proceso-detenido.png")
