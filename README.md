@@ -14,7 +14,7 @@
 
 ## Inicio rápido
 
-Necesitas Windows 11 de 64 bits. Docker es opcional: sin él, Enchufe muestra los puertos de Windows. Descarga `enchufe-v0.2.0-windows-x64.zip` de [Versiones](https://github.com/visox-tech/enchufe/releases/latest), descomprímelo y ejecuta en esa carpeta:
+Necesitas Windows 11 de 64 bits. Docker es opcional: sin él, Enchufe muestra los puertos de Windows. Descarga `enchufe-v0.2.1-windows-x64.zip` de [Versiones](https://github.com/visox-tech/enchufe/releases/latest), descomprímelo y ejecuta en esa carpeta:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File instalar.ps1

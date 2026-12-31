@@ -19,9 +19,9 @@ if ($Quitar) {
 }
 New-Item $dir -ItemType Directory -Force | Out-Null
 Copy-Item $nuevo $exe -Force
-Copy-Item (Join-Path $PSScriptRoot 'enchufe.ico') $ico -Force
+if (Test-Path $ico) { Remove-Item $ico }  # hasta la 0.2.0 iba aparte; ahora va dentro del programa
 $l = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
-$l.TargetPath = $exe; $l.WorkingDirectory = $env:USERPROFILE; $l.IconLocation = "$ico,0"; $l.Description = 'Proyectos y puertos locales'
+$l.TargetPath = $exe; $l.WorkingDirectory = $env:USERPROFILE; $l.IconLocation = "$exe,0"; $l.Description = 'Proyectos y puertos locales'
 $l.Save()
 Set-ItemProperty $run $nombre "`"$exe`" --inicio"
 Start-Process $exe '--inicio' -WorkingDirectory $env:USERPROFILE

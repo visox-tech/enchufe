@@ -25,6 +25,6 @@ jobs:
         run: |
           $zip = "enchufe-$env:TAG-windows-x64.zip"
           Copy-Item target/release/enchufe.exe .
-          Compress-Archive enchufe.exe, instalar.ps1, LICENSE, README.md, enchufe.ico $zip
+          Compress-Archive enchufe.exe, instalar.ps1, LICENSE, README.md $zip
           "$((Get-FileHash $zip).Hash.ToLower())  $zip" | Set-Content SHA256SUMS.txt
           gh release create $env:TAG $zip SHA256SUMS.txt --verify-tag --title "Enchufe $($env:TAG.TrimStart('v'))" --notes "Descarga para Windows x64."
